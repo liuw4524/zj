@@ -16,5 +16,7 @@ interface PaymentGateway
 
     public function chargeSupport(SupportOrder $order): ?array;
 
+    public function collectPaid(EscrowOrder $order): void;
+
     public function refund(Refund $refund): void;
 }

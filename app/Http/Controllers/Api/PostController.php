@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Enums\EscrowStatus;
 use App\Exceptions\BusinessException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AddRewardRequest;
@@ -14,7 +13,6 @@ use App\Services\PostPresenter;
 use App\Services\PostService;
 use App\Services\UploadService;
 use App\Support\ApiResponse;
-use App\Support\RefundWindow;
 use Illuminate\Http\Request;
 
 class PostController extends Controller
@@ -131,21 +129,13 @@ class PostController extends Controller
     {
         $post = $this->posts->withdraw($request->user(), $post);
         $post->load('escrow');
-        $order = $post->escrow;
-        $text = '已撤回';
-        if ($order?->status === EscrowStatus::Refunded) {
-            $text = '已撤回，退款已成功。';
-        } elseif ($order?->status === EscrowStatus::RefundReview) {
-            $text = '已撤回。退款需平台确认，通过后才会原路退回。';
-        } elseif ($order && $order->status === EscrowStatus::Held && RefundWindow::expired($order)) {
-            $text = '已撤回。已超过微信退款期限，请联系平台退回托管金。';
-        }
+        $notice = $this->presenter->detail($post, $request->user());
 
         return ApiResponse::ok([
             'id' => $post->id,
             'status' => $post->status->value,
             'status_text' => $post->status->label(),
-            'refund_text' => $text,
+            'refund_text' => $notice['refund_text'] ?? '已撤回',
         ]);
     }
 

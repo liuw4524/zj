@@ -41,6 +41,8 @@ class Setting extends Model
         return [
             'rescue_team_image' => 'rescue-team',
             'contact_platform_image' => 'contact-platform',
+            'tech_support_image' => 'tech-support',
+            'home_popup_image' => 'home-popup',
         ];
     }
 
@@ -88,6 +90,8 @@ class Setting extends Model
             'post_review_enabled' => '发帖审核（1 需审核，0 发帖即展示）',
             'rescue_team_image' => '加入寻宠队',
             'contact_platform_image' => '联系平台',
+            'tech_support_image' => '技术支持',
+            'home_popup_image' => '首页广告',
         ];
     }
 

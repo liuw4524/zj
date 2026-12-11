@@ -370,13 +370,15 @@ class LeadService
             }
 
             $order = EscrowOrder::query()->where('post_id', $post->id)->lockForUpdate()->first();
-            if (! $order || $order->status !== EscrowStatus::Held) {
+            if (! $order || ! in_array($order->status, [EscrowStatus::Held, EscrowStatus::PendingOffline], true)) {
                 throw new BusinessException('托管单不存在');
             }
 
             $order->lead_id = $lockedLead->id;
             $order->save();
-            app(EscrowService::class)->moveToPendingOffline($order);
+            if ($order->status === EscrowStatus::Held) {
+                app(EscrowService::class)->moveToPendingOffline($order);
+            }
 
             return $this->posts->closeSettled($post->fresh());
         });

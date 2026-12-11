@@ -16,3 +16,4 @@ Schedule::command('posts:remind-expiring')->hourly();
 Schedule::command('escrows:finish-cooling')->hourly();
 Schedule::command('escrows:remind')->hourly();
 Schedule::command('pay:sync-pending')->everyMinute();
+Schedule::command('rescue-groups:digest')->dailyAt('08:00')->timezone('Asia/Shanghai');

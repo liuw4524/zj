@@ -17,6 +17,10 @@ class ListEscrowOrders extends ListRecords
 
     public function getDefaultActiveTab(): string|int|null
     {
+        if (EscrowOrder::query()->where('status', EscrowStatus::RefundReview)->exists()) {
+            return 'refund';
+        }
+
         return 'payout';
     }
 

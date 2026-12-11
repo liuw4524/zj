@@ -153,6 +153,21 @@ class MiscController extends Controller
         return $this->poster('contact_platform_image');
     }
 
+    public function techSupport()
+    {
+        return $this->poster('tech_support_image');
+    }
+
+    public function homePopup()
+    {
+        $path = Setting::imagePath('home_popup_image');
+
+        return ApiResponse::ok([
+            'id' => $path === '' ? null : $path,
+            'url' => $path === '' ? null : Storage::disk('public')->url($path),
+        ]);
+    }
+
     private function poster(string $key)
     {
         $path = Setting::imagePath($key);

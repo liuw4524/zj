@@ -424,6 +424,32 @@ class P0AcceptanceTest extends TestCase
             ->assertJsonFragment(['settlement_status' => '待平台线下打款']);
     }
 
+    public function test_confirm_closes_when_escrow_already_left_held(): void
+    {
+        $postId = $this->approve($this->pay($this->createPost(10000, '卡住')));
+        $leadId = $this->submitLead($postId, 'clue');
+        $this->asRole('owner')->postJson('/api/leads/'.$leadId.'/match')->assertOk();
+        EscrowOrder::query()->where('post_id', $postId)->update([
+            'status' => EscrowStatus::PendingOffline->value,
+        ]);
+        $this->asRole('owner')->post('/api/leads/'.$leadId.'/receipts', [
+            'file' => UploadedFile::fake()->image('receipt.jpg'),
+        ])->assertOk();
+
+        $this->asRole('owner')->postJson('/api/leads/'.$leadId.'/confirm')
+            ->assertOk()
+            ->assertJsonPath('data.status', PostStatus::Closed->value)
+            ->assertJsonPath('data.status_text', '已结案');
+        $this->asRole('owner')->postJson('/api/leads/'.$leadId.'/confirm')
+            ->assertStatus(422)
+            ->assertJsonPath('message', '当前不能确认收到');
+
+        $lead = \App\Models\Lead::query()->findOrFail($leadId);
+        $this->assertSame(LeadStatus::ClosedWithCase, $lead->status);
+        $this->assertNotNull($lead->confirmed_at);
+        $this->assertSame(PostStatus::Closed, Post::query()->findOrFail($postId)->status);
+    }
+
     public function test_light_expiry_reminder_counts_limit_and_blacklist(): void
     {
         $postId = $this->approve($this->pay($this->createPost(5000, '点亮')));

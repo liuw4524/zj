@@ -37,8 +37,8 @@ class StoreLeadRequest extends FormRequest
     public function rules(): array
     {
         $images = $this->input('kind') === 'seen'
-            ? ['array', 'max:6']
-            : ['required', 'array', 'min:1', 'max:6'];
+            ? ['array', 'max:4']
+            : ['required', 'array', 'min:1', 'max:4'];
 
         return [
             'kind' => ['required', 'string', Rule::in(['held', 'seen'])],
@@ -63,6 +63,7 @@ class StoreLeadRequest extends FormRequest
             'phone.required' => '请填写手机号',
             'images.required' => '请至少上传 1 张照片',
             'images.min' => '请至少上传 1 张照片',
+            'images.max' => '最多上传 4 张照片',
         ];
     }
 }

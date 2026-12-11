@@ -13,6 +13,7 @@ use App\Models\Lead;
 use App\Models\Notification;
 use App\Models\Refund;
 use App\Models\Setting;
+use App\Models\WechatPayment;
 use App\Support\Money;
 use App\Support\RefundWindow;
 use Illuminate\Support\Facades\DB;
@@ -24,22 +25,39 @@ class EscrowService
 
     public function refund(EscrowOrder $order): Refund
     {
-        if ($order->status === EscrowStatus::Refunded) {
-            return $order->refunds()->latest('id')->first();
+        if (! in_array($order->status, [
+            EscrowStatus::Held,
+            EscrowStatus::AppealFrozen,
+            EscrowStatus::RefundReview,
+            EscrowStatus::Refunding,
+            EscrowStatus::Refunded,
+        ], true)) {
+            throw new BusinessException('当前资金状态不能退款');
         }
 
-        if (! in_array($order->status, [EscrowStatus::Held, EscrowStatus::AppealFrozen, EscrowStatus::RefundReview], true)) {
-            throw new BusinessException('当前资金状态不能退款');
+        $this->gateway->collectPaid($order);
+        $order->refresh();
+
+        $refund = $order->refunds()->latest('id')->first();
+        if ($order->status === EscrowStatus::Refunded && ! $this->unrefundedPayments($order)) {
+            if (! $refund) {
+                throw new BusinessException('当前资金状态不能退款');
+            }
+
+            return $refund;
         }
 
         $order->status = EscrowStatus::Refunding;
         $order->save();
 
-        $refund = new Refund([
-            'amount' => $order->amount,
-            'out_refund_no' => 'R'.Str::ulid(),
-        ]);
-        $refund->escrow_order_id = $order->id;
+        if (! $refund) {
+            $refund = new Refund([
+                'amount' => $order->amount,
+                'out_refund_no' => 'R'.Str::ulid(),
+            ]);
+            $refund->escrow_order_id = $order->id;
+        }
+        $refund->amount = $order->amount;
         $refund->status = RefundStatus::Refunding;
         $refund->save();
 
@@ -57,10 +75,33 @@ class EscrowService
             return $refund;
         }
 
-        $order->status = EscrowStatus::Refunded;
-        $order->save();
+        $this->completeRefund($order);
 
         return $refund->refresh();
+    }
+
+    public function completeRefund(EscrowOrder $order): EscrowOrder
+    {
+        $already = $order->status === EscrowStatus::Refunded && $order->refunded_at !== null;
+        if ($order->refunded_at === null) {
+            $order->refunded_at = now();
+        }
+        $order->status = EscrowStatus::Refunded;
+        $order->save();
+        if (! $already) {
+            $this->tellOwner($order, '已退款', PostPresenter::refundedText($order->refunded_at));
+        }
+
+        return $order;
+    }
+
+    private function unrefundedPayments(EscrowOrder $order): bool
+    {
+        return WechatPayment::query()
+            ->where('escrow_order_id', $order->id)
+            ->whereNotNull('paid_at')
+            ->whereNull('refunded_at')
+            ->exists();
     }
 
     public function markRefundedOffline(EscrowOrder $order): EscrowOrder
@@ -84,8 +125,12 @@ class EscrowService
             $refund->status = RefundStatus::Refunded;
             $refund->save();
 
+            if ($locked->refunded_at === null) {
+                $locked->refunded_at = now();
+            }
             $locked->status = EscrowStatus::Refunded;
             $locked->save();
+            $this->tellOwner($locked, '托管金不能原路退回', '已超过微信退款期限，平台已于 '.$locked->refunded_at->format('Y-m-d H:i').' 线下退回。');
 
             return $locked->refresh();
         });
@@ -98,17 +143,12 @@ class EscrowService
         }
 
         if (RefundWindow::expired($order)) {
-            $locked = $this->markRefundedOffline($order);
-            $this->tellOwner($locked, '托管金不能原路退回', '已超过微信退款期限，平台会线下把托管金退给你。');
-
-            return $locked;
+            return $this->markRefundedOffline($order);
         }
 
         $this->refund($order);
-        $locked = $order->refresh();
-        $this->tellOwner($locked, '托管金已退回', '撤回申请已通过，托管金将原路退回。');
 
-        return $locked;
+        return $order->refresh();
     }
 
     public function refuseRefund(EscrowOrder $order): EscrowOrder
@@ -127,6 +167,7 @@ class EscrowService
         $locked = $this->moveToPendingOffline($order, 'refuse');
         app(PostService::class)->closeSettled($locked->post);
         $this->tellClue($lead, '平台将支付酬谢', $this->cluePayBody($locked, '宠主的退款申请未通过。确认交接完成后，酬谢由平台付给你。'));
+        $this->tellOwner($locked, '酬谢改付给线索人', PostPresenter::REFUSED_TEXT);
 
         return $locked->refresh();
     }
@@ -190,7 +231,7 @@ class EscrowService
         return $order;
     }
 
-    private function tellOwner(EscrowOrder $order, string $title, string $body): void
+    public function tellOwner(EscrowOrder $order, string $title, string $body): void
     {
         Notification::query()->firstOrCreate(
             ['dedupe_key' => 'escrow-owner:'.$order->id.':'.$order->status->value],

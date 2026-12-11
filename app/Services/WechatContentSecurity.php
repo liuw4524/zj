@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Storage;
 
 class WechatContentSecurity
 {
-    private const TOKEN_KEY = 'wechat:mini:access_token';
+    public const TOKEN_KEY = 'wechat:mini:access_token';
 
     public function inspectText(User $user, array $parts): string
     {

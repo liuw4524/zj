@@ -37,6 +37,8 @@ class MockPaymentGateway implements PaymentGateway
         return null;
     }
 
+    public function collectPaid(EscrowOrder $order): void {}
+
     public function refund(Refund $refund): void
     {
         $refund->status = RefundStatus::Refunded;

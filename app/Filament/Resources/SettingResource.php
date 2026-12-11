@@ -61,6 +61,8 @@ class SettingResource extends Resource
                         ->helperText(match ($record->key) {
                             'rescue_team_image' => '展示在「我的 - 加入寻宠队」。可上传微信二维码。不上传时小程序显示暂无图片。',
                             'contact_platform_image' => '展示在「我的 - 联系平台」。可上传微信二维码。不上传时小程序显示暂无图片。',
+                            'tech_support_image' => '展示在「我的 - 技术支持」。可上传联系方式或微信二维码。不上传时小程序显示暂无图片。',
+                            'home_popup_image' => '打开小程序进入首页时居中弹出。JPG、PNG、WEBP 都可以。不上传不弹出。同一张图 24 小时内只弹一次，换图后会再弹一次。',
                             default => '',
                         }),
                 ],

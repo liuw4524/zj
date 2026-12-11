@@ -20,6 +20,8 @@ class EscrowOrder extends Model
             'commission_amount' => 'integer',
             'payee_amount' => 'integer',
             'paid_at' => 'datetime',
+            'refund_review_at' => 'datetime',
+            'refunded_at' => 'datetime',
             'payout_ready_at' => 'datetime',
             'cooling_started_at' => 'datetime',
             'settle_due_at' => 'datetime',

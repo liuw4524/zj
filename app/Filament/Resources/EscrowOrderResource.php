@@ -40,6 +40,11 @@ class EscrowOrderResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
+        $refunds = static::refundReviewCount();
+        if ($refunds > 0) {
+            return (string) $refunds;
+        }
+
         $count = static::actionableCount();
 
         return $count > 0 ? (string) $count : null;
@@ -47,7 +52,22 @@ class EscrowOrderResource extends Resource
 
     public static function getNavigationBadgeColor(): ?string
     {
-        return 'warning';
+        return static::refundReviewCount() > 0 ? 'danger' : 'warning';
+    }
+
+    public static function getNavigationBadgeTooltip(): ?string
+    {
+        $refunds = static::refundReviewCount();
+        if ($refunds === 0) {
+            return null;
+        }
+
+        $others = static::actionableCount() - $refunds;
+        if ($others > 0) {
+            return '待退款 '.$refunds.' 笔，另有待办 '.$others.' 笔';
+        }
+
+        return '待退款 '.$refunds.' 笔';
     }
 
     public static function getEloquentQuery(): Builder
@@ -221,6 +241,11 @@ class EscrowOrderResource extends Resource
         ];
     }
 
+    public static function refundReviewCount(): int
+    {
+        return EscrowOrder::query()->where('status', EscrowStatus::RefundReview)->count();
+    }
+
     public static function actionableCount(): int
     {
         return EscrowOrder::query()
@@ -292,9 +317,9 @@ class EscrowOrderResource extends Resource
         $lines[] = '找对：'.($lead?->matched_at ? $lead->matched_at->format('Y-m-d H:i') : '未找对');
         $lines[] = '确认收到：'.($order->payout_ready_at ? $order->payout_ready_at->format('Y-m-d H:i') : '未确认');
         if ($order->status === EscrowStatus::RefundReview) {
-            $lines[] = '退款：待审批';
+            $lines[] = '退款：待审批'.($order->refund_review_at ? ' '.$order->refund_review_at->format('Y-m-d H:i') : '');
         } elseif ($order->status === EscrowStatus::Refunded) {
-            $lines[] = '退款：已退回';
+            $lines[] = '退款：已退回'.($order->refunded_at ? ' '.$order->refunded_at->format('Y-m-d H:i') : '');
         } elseif ($order->status === EscrowStatus::Held && $order->post?->status === PostStatus::Withdrawn && RefundWindow::expired($order)) {
             $lines[] = '退款：已超过微信期限，待线下退回';
         }
@@ -315,6 +340,10 @@ class EscrowOrderResource extends Resource
 
     private static function waitingFrom(EscrowOrder $order): ?\Illuminate\Support\Carbon
     {
+        if ($order->status === EscrowStatus::RefundReview) {
+            return $order->refund_review_at;
+        }
+
         if ($order->status === EscrowStatus::PendingOffline) {
             return $order->payout_ready_at;
         }

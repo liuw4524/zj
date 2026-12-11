@@ -13,7 +13,18 @@ use Illuminate\Support\Facades\Storage;
 
 class PostPresenter
 {
+    public const PENDING_TEXT = '待退款。平台确认后原路退回，一般三个工作日内到账，请注意查收。';
+
+    public const REFUSED_TEXT = '酬谢已改付给线索人，不再退回。';
+
+    public const EXPIRED_TEXT = '已撤回。已超过微信退款期限，请联系平台退回托管金。';
+
     public function __construct(private LeadService $leads) {}
+
+    public static function refundedText(?\Illuminate\Support\Carbon $at): string
+    {
+        return $at ? '已退款，时间 '.$at->format('Y-m-d H:i') : '已退款';
+    }
 
     public function card(Post $post, User $viewer): array
     {
@@ -48,7 +59,7 @@ class PostPresenter
             'is_owner' => $viewer->id === $post->user_id,
             'trace_code' => $post->trace_code,
             'trace_share_text' => TraceCode::shareText($post->trace_code),
-        ];
+        ] + $this->refundNotice($post, $viewer);
     }
 
     public function detail(Post $post, User $viewer): array
@@ -129,6 +140,61 @@ class PostPresenter
         }
 
         return (int) ceil(now()->diffInSeconds($post->lit_until) / 86400);
+    }
+
+    /**
+     * @return array{refund_text?: string, refund_tone?: string}
+     */
+    private function refundNotice(Post $post, User $viewer): array
+    {
+        if ($viewer->id !== $post->user_id) {
+            return [];
+        }
+
+        $order = $post->escrow;
+        if ($order === null || $order->paid_at === null) {
+            return [];
+        }
+
+        if ($order->status === EscrowStatus::Refunded) {
+            return [
+                'refund_text' => self::refundedText($order->refunded_at),
+                'refund_tone' => 'success',
+            ];
+        }
+
+        if ($order->status === EscrowStatus::RefundReview) {
+            return [
+                'refund_text' => self::PENDING_TEXT,
+                'refund_tone' => 'warning',
+            ];
+        }
+
+        if ($order->status === EscrowStatus::Refunding) {
+            return [
+                'refund_text' => '退款处理中，到账后这里会显示已退款。',
+                'refund_tone' => 'warning',
+            ];
+        }
+
+        if ($order->refund_review_at !== null && $order->refunded_at === null && in_array($order->status, [
+            EscrowStatus::PendingOffline,
+            EscrowStatus::Settled,
+        ], true)) {
+            return [
+                'refund_text' => self::REFUSED_TEXT,
+                'refund_tone' => 'warning',
+            ];
+        }
+
+        if ($order->status === EscrowStatus::Held && $post->status === PostStatus::Withdrawn && RefundWindow::expired($order)) {
+            return [
+                'refund_text' => self::EXPIRED_TEXT,
+                'refund_tone' => 'warning',
+            ];
+        }
+
+        return [];
     }
 
     private function refundRoute(Post $post): string

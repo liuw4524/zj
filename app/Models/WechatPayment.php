@@ -18,6 +18,7 @@ class WechatPayment extends Model
         return [
             'amount' => 'integer',
             'paid_at' => 'datetime',
+            'refunded_at' => 'datetime',
         ];
     }
 

@@ -8,6 +8,7 @@ use App\Enums\EscrowStatus;
 use App\Enums\LeadStatus;
 use App\Enums\PostStatus;
 use App\Exceptions\BusinessException;
+use App\Filament\Resources\EscrowOrderResource;
 use App\Models\ContentCheck;
 use App\Models\EscrowOrder;
 use App\Models\Notification;
@@ -136,7 +137,12 @@ class PostService
             throw $e;
         }
 
-        return $post->refresh()->load('images');
+        $post = $post->refresh()->load(['images', 'escrow']);
+        if ($post->status === PostStatus::Showing) {
+            app(RescueGroupNotifier::class)->announceNew($post);
+        }
+
+        return $post;
     }
 
     public function publicList(array $filters): LengthAwarePaginator
@@ -210,6 +216,7 @@ class PostService
         $post->lit_until = now()->addDays(Setting::getInt('light_days'));
         $post->reject_reason = null;
         $post->save();
+        app(RescueGroupNotifier::class)->announceNew($post);
 
         return $post;
     }
@@ -322,7 +329,8 @@ class PostService
 
     public function finishEscrowPayment(EscrowOrder $order): void
     {
-        DB::transaction(function () use ($order) {
+        $announceId = null;
+        DB::transaction(function () use ($order, &$announceId) {
             $lockedOrder = EscrowOrder::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
             $locked = Post::query()->whereKey($lockedOrder->post_id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== PostStatus::PendingPayment) {
@@ -362,6 +370,9 @@ class PostService
             }
             $locked->save();
             $this->assignTraceCode($locked);
+            if ($locked->status === PostStatus::Showing) {
+                $announceId = $locked->id;
+            }
 
             if ($locked->status === PostStatus::PendingReview) {
                 app(OpsAlert::class)->once(
@@ -371,6 +382,13 @@ class PostService
                 );
             }
         });
+
+        if ($announceId !== null) {
+            $post = Post::query()->with('escrow')->find($announceId);
+            if ($post) {
+                app(RescueGroupNotifier::class)->announceNew($post);
+            }
+        }
     }
 
     public function addReward(User $user, Post $post, int $addAmount): Post
@@ -596,7 +614,12 @@ class PostService
             $locked = Post::query()->whereKey($post->id)->lockForUpdate()->firstOrFail();
             $order = EscrowOrder::query()->where('post_id', $locked->id)->lockForUpdate()->first();
 
-            if (! $order || ! in_array($order->status, [EscrowStatus::Held, EscrowStatus::AppealFrozen], true)) {
+            if (! $order || ! in_array($order->status, [
+                EscrowStatus::Held,
+                EscrowStatus::AppealFrozen,
+                EscrowStatus::Refunding,
+                EscrowStatus::Refunded,
+            ], true)) {
                 throw new BusinessException('当前资金状态不能协助退款');
             }
 
@@ -697,6 +720,7 @@ class PostService
         $lead = $post->leads()->whereNotNull('matched_at')->latest('matched_at')->first();
         $order->status = EscrowStatus::RefundReview;
         $order->lead_id = $lead?->id;
+        $order->refund_review_at = now();
         $order->save();
 
         if ($lead) {
@@ -712,10 +736,13 @@ class PostService
             );
         }
 
+        app(EscrowService::class)->tellOwner($order, '待退款', PostPresenter::PENDING_TEXT);
+
         app(OpsAlert::class)->once(
             'escrow-refund-review:'.$order->id,
             '待审批退款',
             '「'.$post->pet_name.'」撤回前有过找对，托管 '.Money::yuan($order->amount).' 等你确认退不退。',
+            $this->escrowUrl($order),
         );
     }
 
@@ -726,6 +753,7 @@ class PostService
                 'escrow-refund-offline:'.$order->id,
                 '超期退款',
                 '「'.$post->pet_name.'」已超过微信退款期限，托管 '.Money::yuan($order->amount).' 请线下退回。',
+                $this->escrowUrl($order),
             );
 
             return;
@@ -738,8 +766,14 @@ class PostService
                 'escrow-refund:'.$order->id,
                 '撤单退款',
                 '「'.$post->pet_name.'」已撤回，托管 '.Money::yuan($order->amount).' 已原路退回。',
+                $this->escrowUrl($order),
             );
         }
+    }
+
+    private function escrowUrl(EscrowOrder $order): string
+    {
+        return EscrowOrderResource::getUrl('view', ['record' => $order], false, 'admin');
     }
 
     public function purgeExpiredImages(): int

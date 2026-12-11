@@ -30,6 +30,8 @@ Route::get('/support/orders/{supportOrder}', [SupportController::class, 'order']
 Route::get('/rules', [MiscController::class, 'rules']);
 Route::get('/rescue-team', [MiscController::class, 'rescueTeam']);
 Route::get('/contact-platform', [MiscController::class, 'contactPlatform']);
+Route::get('/tech-support', [MiscController::class, 'techSupport']);
+Route::get('/home-popup', [MiscController::class, 'homePopup']);
 Route::get('/notifications', [MiscController::class, 'notifications']);
 Route::get('/notifications/unread-count', [MiscController::class, 'unreadNotificationCount']);
 Route::match(['get', 'post'], '/notifications/{notification}/read', [MiscController::class, 'readNotification']);

@@ -44,6 +44,11 @@ class WechatPaymentGateway implements PaymentGateway
         return $this->prepay($payment, $order->user, '爪迹追加酬谢');
     }
 
+    public function collectPaid(EscrowOrder $order): void
+    {
+        app(WechatPayService::class)->collectEscrow($order, $this->client);
+    }
+
     public function chargeSupport(SupportOrder $order): ?array
     {
         $payment = WechatPayment::query()
@@ -64,17 +69,26 @@ class WechatPaymentGateway implements PaymentGateway
     public function refund(Refund $refund): void
     {
         $order = $refund->escrowOrder()->firstOrFail();
+        $this->collectPaid($order);
+        $order->refresh();
         $payments = WechatPayment::query()
             ->where('escrow_order_id', $order->id)
             ->whereNotNull('paid_at')
             ->orderBy('id')
             ->get();
         $paid = (int) $payments->sum('amount');
-        if ($payments->isEmpty() || $paid !== (int) $order->amount || $paid !== (int) $refund->amount) {
+        if ($payments->isEmpty() || $paid !== (int) $order->amount) {
             throw new BusinessException('退款金额与微信支付记录不一致');
+        }
+        if ((int) $refund->amount !== $paid) {
+            $refund->amount = $paid;
+            $refund->save();
         }
 
         foreach ($payments as $payment) {
+            if ($payment->refunded_at !== null) {
+                continue;
+            }
             try {
                 $this->client->refund(
                     $payment->out_trade_no,
@@ -86,7 +100,12 @@ class WechatPaymentGateway implements PaymentGateway
                 if (! self::alreadyRefunded($e->getMessage())) {
                     throw $e;
                 }
+                if (str_contains($e->getMessage(), '超过订单可退金额') && ! $this->movedToRefund($payment)) {
+                    throw new BusinessException('有一笔托管或追加没有退回');
+                }
             }
+            $payment->refunded_at = now();
+            $payment->save();
         }
 
         $refund->status = RefundStatus::Refunded;
@@ -172,6 +191,17 @@ class WechatPaymentGateway implements PaymentGateway
     {
         return str_contains($message, '已全额退款')
             || str_contains($message, '超过订单可退金额');
+    }
+
+    private function movedToRefund(WechatPayment $payment): bool
+    {
+        try {
+            $resource = $this->client->query($payment->out_trade_no);
+        } catch (BusinessException) {
+            return false;
+        }
+
+        return (string) ($resource['trade_state'] ?? '') === 'REFUND';
     }
 
     private function refundNo(Refund $refund, WechatPayment $payment): string

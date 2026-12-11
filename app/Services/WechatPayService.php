@@ -77,6 +77,19 @@ class WechatPayService
         return $synced;
     }
 
+    public function collectEscrow(EscrowOrder $order, WechatPayClient $client): void
+    {
+        $payments = WechatPayment::query()
+            ->where('escrow_order_id', $order->id)
+            ->whereNull('paid_at')
+            ->whereNotNull('prepay_id')
+            ->orderBy('id')
+            ->get();
+        foreach ($payments as $payment) {
+            $this->applyQuery($payment, $client, false);
+        }
+    }
+
     private function paid(array $resource): void
     {
         if (($resource['trade_state'] ?? '') !== 'SUCCESS') {
@@ -245,20 +258,36 @@ class WechatPayService
             if (! $order) {
                 return;
             }
+            $lockedPayment = WechatPayment::query()->whereKey($payment->id)->lockForUpdate()->first();
+            if ($lockedPayment && $lockedPayment->refunded_at === null) {
+                $lockedPayment->refunded_at = now();
+                $lockedPayment->save();
+            }
+            $outstanding = WechatPayment::query()
+                ->where('escrow_order_id', $order->id)
+                ->whereNotNull('paid_at')
+                ->whereNull('refunded_at')
+                ->exists();
+            if ($outstanding) {
+                return;
+            }
             if ($order->status !== EscrowStatus::Refunded) {
                 $refund = $order->refunds()->latest('id')->lockForUpdate()->first();
                 if (! $refund) {
+                    $paid = (int) WechatPayment::query()
+                        ->where('escrow_order_id', $order->id)
+                        ->whereNotNull('paid_at')
+                        ->sum('amount');
                     $outRefundNo = (string) ($resource['out_refund_no'] ?? '');
                     $refund = new Refund([
-                        'amount' => (int) ($resource['amount']['refund'] ?? $order->amount),
+                        'amount' => $paid > 0 ? $paid : (int) ($resource['amount']['refund'] ?? $order->amount),
                         'out_refund_no' => $outRefundNo !== '' ? $outRefundNo : 'R'.Str::ulid(),
                     ]);
                     $refund->escrow_order_id = $order->id;
                 }
                 $refund->status = RefundStatus::Refunded;
                 $refund->save();
-                $order->status = EscrowStatus::Refunded;
-                $order->save();
+                app(EscrowService::class)->completeRefund($order);
             }
             $post = Post::query()->whereKey($order->post_id)->lockForUpdate()->first();
             if ($post) {
