@@ -45,7 +45,7 @@ class SupportService
             'wall_enabled' => $this->wallEnabled(),
             'wall' => $this->wall(),
             'supporter' => SupporterTitle::payload($user),
-            'copy' => "一点爱心就能带来很大的改变\n没有你们的支持，我们无法做到这一切。每一分钱都很重要，就像每一只宠物都为创造更美好的世界贡献力量一样。",
+            'copy' => '赠送小爪印，支持爪迹做得更好。1 爪印 = 1 元，款项归平台。',
             'limit_hint' => '大额以支付渠道限额为准。超限时请换成小额分笔，或联系客服。',
         ];
     }
