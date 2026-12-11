@@ -55,6 +55,26 @@ class LeadService
         $this->growthAwarded = 0;
 
         $lead = DB::transaction(function () use ($user, $post, $data) {
+            User::query()->whereKey($user->id)->lockForUpdate()->first();
+            $active = Lead::query()
+                ->where('user_id', $user->id)
+                ->whereIn('status', [
+                    LeadStatus::Submitted->value,
+                    LeadStatus::Matched->value,
+                ])
+                ->count();
+            if ($active >= Setting::getInt('max_active_lost_leads')) {
+                throw new BusinessException('已达到同时有效丢失线索帖上限');
+            }
+            $dailyCap = Setting::getInt('max_daily_lost_leads');
+            $postedToday = Lead::query()
+                ->where('user_id', $user->id)
+                ->whereDate('created_at', now()->toDateString())
+                ->count();
+            if ($postedToday >= $dailyCap) {
+                throw new BusinessException('今日丢失线索帖已达上限');
+            }
+
             $user->phone = $data['phone'];
             $user->save();
 

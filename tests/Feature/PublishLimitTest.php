@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\Post;
 use App\Models\Setting;
+use App\Services\PostService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -58,6 +60,51 @@ class PublishLimitTest extends TestCase
         $this->asRole('owner')->postJson('/api/clue-posts', $this->cluePayload(1))->assertOk();
     }
 
+    public function test_lost_lead_caps_are_separate_from_public_clues(): void
+    {
+        $this->getJson('/api/settings')
+            ->assertOk()
+            ->assertJsonPath('data.max_active_lost_leads', 3)
+            ->assertJsonPath('data.max_daily_lost_leads', 3);
+
+        Setting::query()->where('key', 'max_active_lost_leads')->update(['value' => '1']);
+        Setting::query()->where('key', 'max_daily_lost_leads')->update(['value' => '10']);
+        $postId = $this->showingPost();
+
+        $leadId = $this->asRole('clue')->postJson('/api/posts/'.$postId.'/leads', $this->seenLead())
+            ->assertOk()
+            ->json('data.id');
+        $this->asRole('clue')->postJson('/api/posts/'.$postId.'/leads', $this->seenLead())
+            ->assertStatus(422)
+            ->assertJsonPath('message', '已达到同时有效丢失线索帖上限');
+
+        $this->asRole('owner')->postJson('/api/leads/'.$leadId.'/reject')->assertOk();
+        $this->asRole('clue')->postJson('/api/posts/'.$postId.'/leads', $this->seenLead())->assertOk();
+    }
+
+    public function test_daily_lost_lead_cap_counts_closed_leads_and_resets_next_day(): void
+    {
+        Setting::query()->where('key', 'max_active_lost_leads')->update(['value' => '10']);
+        Setting::query()->where('key', 'max_daily_lost_leads')->update(['value' => '2']);
+        $postId = $this->showingPost();
+
+        $first = $this->asRole('clue')->postJson('/api/posts/'.$postId.'/leads', $this->seenLead())->assertOk()->json('data.id');
+        $second = $this->asRole('clue')->postJson('/api/posts/'.$postId.'/leads', $this->seenLead())->assertOk()->json('data.id');
+        $this->asRole('clue')->postJson('/api/posts/'.$postId.'/leads', $this->seenLead())
+            ->assertStatus(422)
+            ->assertJsonPath('message', '今日丢失线索帖已达上限');
+
+        $this->asRole('owner')->postJson('/api/leads/'.$first.'/reject')->assertOk();
+        $this->asRole('owner')->postJson('/api/leads/'.$second.'/reject')->assertOk();
+        $this->asRole('clue')->postJson('/api/posts/'.$postId.'/leads', $this->seenLead())
+            ->assertStatus(422)
+            ->assertJsonPath('message', '今日丢失线索帖已达上限');
+
+        $this->travel(1)->days();
+
+        $this->asRole('clue')->postJson('/api/posts/'.$postId.'/leads', $this->seenLead())->assertOk();
+    }
+
     private function asRole(string $role): static
     {
         return $this->withHeader('X-Debug-User', $role);
@@ -104,6 +151,27 @@ class PublishLimitTest extends TestCase
             'phone' => '13800000001',
             'contact_public' => true,
             'images' => $this->paths($images),
+        ];
+    }
+
+    private function showingPost(): int
+    {
+        $id = $this->asRole('owner')->postJson('/api/posts', $this->postPayload(1))
+            ->assertOk()
+            ->json('data.id');
+        app(PostService::class)->approve(Post::query()->findOrFail($id));
+
+        return $id;
+    }
+
+    private function seenLead(): array
+    {
+        return [
+            'kind' => 'seen',
+            'content' => '小区北门看见，往东跑了',
+            'contact_name' => '路人',
+            'contact_phone' => '13900000002',
+            'phone' => '13900000002',
         ];
     }
 
